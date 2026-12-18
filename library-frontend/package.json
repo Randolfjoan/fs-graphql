@@ -10,6 +10,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@apollo/client": "^4.3.11",
+    "graphql": "^16.15.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

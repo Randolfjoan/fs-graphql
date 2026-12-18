@@ -120,6 +120,10 @@ const typeDefs = `
 `
 
 const resolvers = {
+  Author: {
+    bookCount: (author) =>
+      books.filter((b) => b.author === author.name).length,
+  },
   Query: {
     bookCount: () => books.length,
     authorCount: () => authors.length,
@@ -132,11 +136,7 @@ const resolvers = {
       }
       return books
     },
-    allAuthors: () =>
-      authors.map((a) => ({
-        ...a,
-        bookCount: books.filter((b) => b.author === a.name).length,
-      })),
+    allAuthors: () => authors,
   },
   Mutation: {
     addBook: (_, { title, author, published, genres }) => {
