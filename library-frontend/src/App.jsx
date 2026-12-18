@@ -1,17 +1,35 @@
-import { useState } from 'react'
-import { useApolloClient } from '@apollo/client/react'
+import { useEffect, useState } from 'react'
+import { useApolloClient, useSubscription } from '@apollo/client/react'
 import Authors from './components/Authors'
 import Books from './components/Books'
 import NewBook from './components/NewBook'
 import Login from './components/Login'
 import Recommendations from './components/Recommendations'
+import { BOOK_ADDED } from './queries'
+import { addBookToCache } from './utils/apolloCache'
 
 const App = () => {
   const [page, setPage] = useState('authors')
   const [token, setToken] = useState(() =>
     localStorage.getItem('library-token'),
   )
+  const [notification, setNotification] = useState(null)
   const client = useApolloClient()
+
+  useSubscription(BOOK_ADDED, {
+    onData: ({ data }) => {
+      const addedBook = data.data?.bookAdded
+      if (!addedBook) return
+      setNotification('A new book was added')
+      addBookToCache(client.cache, addedBook)
+    },
+  })
+
+  useEffect(() => {
+    if (!notification) return
+    const timer = setTimeout(() => setNotification(null), 5000)
+    return () => clearTimeout(timer)
+  }, [notification])
 
   const logout = async () => {
     localStorage.removeItem('library-token')
@@ -34,6 +52,8 @@ const App = () => {
         )}
         {!token && <button onClick={() => setPage('login')}>login</button>}
       </div>
+
+      {notification && <p role="status">{notification}</p>}
 
       <Authors show={page === 'authors'} token={token} />
 

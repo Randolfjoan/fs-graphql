@@ -1,10 +1,12 @@
 const { GraphQLError } = require('graphql')
+const { PubSub } = require('graphql-subscriptions')
 const jwt = require('jsonwebtoken')
 const Book = require('./models/book')
 const Author = require('./models/author')
 const User = require('./models/user')
 
 const PASSWORD = 'secret'
+const pubsub = new PubSub()
 
 const resolvers = {
   Query: {
@@ -25,11 +27,32 @@ const resolvers = {
       return Book.find(filter).populate('author')
     },
     allAuthors: async () => Author.find({}),
+    altAuthors: async () => {
+      // same as allAuthors + bookCount but without the n+1 problem:
+      // one query for authors and one aggregation for the counts.
+      const authors = await Author.find({})
+      const counts = await Book.aggregate([
+        { $group: { _id: '$author', count: { $sum: 1 } } },
+      ])
+      const countByAuthor = new Map(
+        counts.map((entry) => [entry._id.toString(), entry.count]),
+      )
+      return authors.map((author) => ({
+        ...author.toObject(),
+        bookCount: countByAuthor.get(author._id.toString()) || 0,
+      }))
+    },
     me: (root, args, { currentUser }) => currentUser || null,
   },
 
   Author: {
-    bookCount: async (author) => Book.countDocuments({ author: author._id }),
+    bookCount: async (author) => {
+      // altAuthors already precomputed the count (avoids n+1)
+      if (typeof author.bookCount === 'number') {
+        return author.bookCount
+      }
+      return Book.countDocuments({ author: author._id })
+    },
   },
 
   Mutation: {
@@ -73,7 +96,9 @@ const resolvers = {
           },
         })
       }
-      return book.populate('author')
+      await book.populate('author')
+      await pubsub.publish('BOOK_ADDED', { bookAdded: book })
+      return book
     },
 
     editAuthor: async (root, args, { currentUser }) => {
@@ -142,6 +167,12 @@ const resolvers = {
       await Book.deleteMany({})
       await User.deleteMany({})
       return true
+    },
+  },
+
+  Subscription: {
+    bookAdded: {
+      subscribe: () => pubsub.asyncIterableIterator('BOOK_ADDED'),
     },
   },
 }

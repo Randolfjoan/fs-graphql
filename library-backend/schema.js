@@ -29,6 +29,7 @@ const typeDefs = `#graphql
     authorCount: Int!
     allBooks(author: String, genre: String): [Book!]!
     allAuthors: [Author!]!
+    altAuthors: [Author!]!
     me: User
   }
 
@@ -43,6 +44,10 @@ const typeDefs = `#graphql
     createUser(username: String!, favoriteGenre: String!): User
     login(username: String!, password: String!): Token
     _resetDatabase: Boolean
+  }
+
+  type Subscription {
+    bookAdded: Book!
   }
 `
 
