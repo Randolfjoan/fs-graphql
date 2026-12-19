@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation } from '@apollo/client/react'
 import { ADD_BOOK, ALL_AUTHORS, ALL_BOOKS } from '../queries'
+import { getErrorMessage } from '../utils/errors'
 
 const NewBook = (props) => {
   const [title, setTitle] = useState('')
@@ -8,12 +9,14 @@ const NewBook = (props) => {
   const [published, setPublished] = useState('')
   const [genre, setGenre] = useState('')
   const [genres, setGenres] = useState([])
+  const [formError, setFormError] = useState(null)
 
-  const [addBook] = useMutation(ADD_BOOK, {
+  const [addBook, { loading }] = useMutation(ADD_BOOK, {
     refetchQueries: [
       { query: ALL_BOOKS, variables: { genre: null } },
       { query: ALL_AUTHORS },
     ],
+    onError: (err) => setFormError(getErrorMessage(err)),
   })
 
   if (!props.show) {
@@ -22,71 +25,118 @@ const NewBook = (props) => {
 
   const submit = async (event) => {
     event.preventDefault()
+    const trimmedTitle = title.trim()
+    const trimmedAuthor = author.trim()
+    const trimmedPublished = published.trim()
 
-    await addBook({
-      variables: {
-        title,
-        author,
-        published: Number(published),
-        genres,
-      },
-    })
+    if (trimmedTitle.length < 5) {
+      setFormError('Title must be at least 5 characters long')
+      return
+    }
+    if (trimmedAuthor.length < 4) {
+      setFormError('Author name must be at least 4 characters long')
+      return
+    }
+    const parsedPublished = Number(trimmedPublished)
+    if (!trimmedPublished || !Number.isInteger(parsedPublished)) {
+      setFormError('Published year must be a valid integer')
+      return
+    }
 
-    setTitle('')
-    setPublished('')
-    setAuthor('')
-    setGenres([])
-    setGenre('')
+    setFormError(null)
+    try {
+      await addBook({
+        variables: {
+          title: trimmedTitle,
+          author: trimmedAuthor,
+          published: parsedPublished,
+          genres,
+        },
+      })
+
+      setTitle('')
+      setPublished('')
+      setAuthor('')
+      setGenres([])
+      setGenre('')
+    } catch (err) {
+      setFormError(getErrorMessage(err))
+    }
   }
 
   const addGenre = () => {
-    setGenres(genres.concat(genre))
+    const trimmedGenre = genre.trim()
+    if (!trimmedGenre) {
+      return
+    }
+    if (!genres.includes(trimmedGenre)) {
+      setGenres(genres.concat(trimmedGenre))
+    }
     setGenre('')
   }
 
   return (
-    <div>
-      <form onSubmit={submit}>
-        <div>
+    <section aria-labelledby="new-book-heading">
+      <h2 id="new-book-heading">add book</h2>
+      {formError && (
+        <p className="alert-error" role="alert">
+          {formError}
+        </p>
+      )}
+      <form className="form-stack" onSubmit={submit} noValidate>
+        <div className="form-field">
           <label htmlFor="book-title">title</label>
           <input
             id="book-title"
             value={title}
-            onChange={({ target }) => setTitle(target.value)}
+            onChange={({ target }) => {
+              setTitle(target.value)
+              if (formError) setFormError(null)
+            }}
           />
         </div>
-        <div>
+        <div className="form-field">
           <label htmlFor="book-author">author</label>
           <input
             id="book-author"
             value={author}
-            onChange={({ target }) => setAuthor(target.value)}
+            onChange={({ target }) => {
+              setAuthor(target.value)
+              if (formError) setFormError(null)
+            }}
           />
         </div>
-        <div>
+        <div className="form-field">
           <label htmlFor="book-published">published</label>
           <input
             id="book-published"
             type="number"
             value={published}
-            onChange={({ target }) => setPublished(target.value)}
+            onChange={({ target }) => {
+              setPublished(target.value)
+              if (formError) setFormError(null)
+            }}
           />
         </div>
-        <div>
+        <div className="form-field">
           <label htmlFor="book-genre">genre</label>
-          <input
-            id="book-genre"
-            value={genre}
-            onChange={({ target }) => setGenre(target.value)}
-          />
-          <button onClick={addGenre} type="button">
-            add genre
-          </button>
+          <div className="form-inline">
+            <input
+              id="book-genre"
+              value={genre}
+              onChange={({ target }) => setGenre(target.value)}
+            />
+            <button onClick={addGenre} type="button">
+              add genre
+            </button>
+          </div>
         </div>
-        <div>genres: {genres.join(' ')}</div>
-        <button type="submit">create book</button>
+        <div className="muted-text">genres: {genres.join(' ')}</div>
+        <button type="submit" disabled={loading}>
+          create book
+        </button>
       </form>
-    </div>
+    </section>
   )
 }
 

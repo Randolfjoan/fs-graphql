@@ -6,6 +6,7 @@ const authorSchema = new mongoose.Schema({
     required: true,
     unique: true,
     minlength: 4,
+    trim: true,
   },
   born: {
     type: Number,

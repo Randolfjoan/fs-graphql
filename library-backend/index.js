@@ -10,33 +10,25 @@ const express = require('express')
 const cors = require('cors')
 const http = require('http')
 const mongoose = require('mongoose')
-const jwt = require('jsonwebtoken')
 
 const typeDefs = require('./schema')
 const resolvers = require('./resolvers')
-const User = require('./models/user')
-
-const MONGODB_URI =
-  process.env.MONGODB_URI || 'mongodb://localhost:27017/library'
-
-const getUserFromAuthHeader = async (auth) => {
-  if (!auth || !auth.startsWith('Bearer ')) {
-    return null
-  }
-  try {
-    const decoded = jwt.verify(
-      auth.substring(7),
-      process.env.JWT_SECRET || 'development-secret',
-    )
-    return await User.findById(decoded.id)
-  } catch (error) {
-    // invalid token -> no current user
-    return null
-  }
-}
+const {
+  MONGODB_URI,
+  PORT,
+  getJwtSecret,
+  getCorsOptions,
+} = require('./utils/config')
+const { getUserFromAuthHeader } = require('./utils/auth')
+const { createBookCountLoader } = require('./utils/loaders')
 
 const startServer = async (port) => {
+  // Validate JWT secret configuration on startup (fails fast in production)
+  getJwtSecret()
+
   const app = express()
+  app.disable('x-powered-by')
+
   const httpServer = http.createServer(app)
 
   const wsServer = new WebSocketServer({
@@ -44,7 +36,34 @@ const startServer = async (port) => {
     path: '/',
   })
   const schema = makeExecutableSchema({ typeDefs, resolvers })
-  const serverCleanup = useServer({ schema }, wsServer)
+  const serverCleanup = useServer(
+    {
+      schema,
+      onConnect: async (ctx) => {
+        const auth =
+          ctx.connectionParams?.authorization ||
+          ctx.connectionParams?.Authorization ||
+          ''
+        ctx.extra.currentUser = await getUserFromAuthHeader(auth)
+        return true
+      },
+      context: async (ctx) => {
+        const auth =
+          ctx.connectionParams?.authorization ||
+          ctx.connectionParams?.Authorization ||
+          ''
+        const currentUser =
+          ctx.extra?.currentUser !== undefined
+            ? ctx.extra.currentUser
+            : await getUserFromAuthHeader(auth)
+        return {
+          currentUser,
+          loaders: { bookCountByAuthor: createBookCountLoader() },
+        }
+      },
+    },
+    wsServer,
+  )
 
   const server = new ApolloServer({
     schema,
@@ -64,28 +83,87 @@ const startServer = async (port) => {
 
   await server.start()
 
+  app.get('/health', (_req, res) => {
+    res.json({
+      status: mongoose.connection.readyState === 1 ? 'ok' : 'degraded',
+    })
+  })
+
+  const corsOptions = getCorsOptions()
   app.use(
     '/',
-    cors(),
-    express.json(),
+    corsOptions ? cors(corsOptions) : cors(),
+    express.json({ limit: '100kb' }),
     expressMiddleware(server, {
       context: async ({ req }) => {
         const auth = req.headers.authorization || ''
         const currentUser = await getUserFromAuthHeader(auth)
-        return { currentUser }
+        return {
+          currentUser,
+          loaders: { bookCountByAuthor: createBookCountLoader() },
+        }
       },
     }),
   )
 
-  httpServer.listen(port, () => {
-    console.log(`Server is now running on http://localhost:${port}`)
+  await new Promise((resolve) => {
+    httpServer.listen(port, () => {
+      console.log(`Server is now running on http://localhost:${port}`)
+      resolve()
+    })
   })
+
+  return { server, httpServer, wsServer, serverCleanup }
 }
+
+let activeResources = null
+let isShuttingDown = false
+
+const shutdown = async (signal) => {
+  if (isShuttingDown) {
+    return
+  }
+  isShuttingDown = true
+  console.log(`Received ${signal}, shutting down gracefully...`)
+
+  const forceExitTimer = setTimeout(() => {
+    console.error('Forced exit after shutdown timeout')
+    process.exit(1)
+  }, 5000)
+  forceExitTimer.unref()
+
+  try {
+    if (activeResources?.server) {
+      await activeResources.server.stop()
+    }
+    if (activeResources?.wsServer) {
+      await new Promise((resolve) => activeResources.wsServer.close(resolve))
+    }
+    if (mongoose.connection.readyState !== 0) {
+      await mongoose.connection.close()
+    }
+    clearTimeout(forceExitTimer)
+    process.exit(0)
+  } catch (error) {
+    console.error('Error during shutdown:', error.message)
+    process.exit(1)
+  }
+}
+
+process.on('SIGINT', () => {
+  void shutdown('SIGINT')
+})
+process.on('SIGTERM', () => {
+  void shutdown('SIGTERM')
+})
 
 mongoose
   .connect(MONGODB_URI)
-  .then(() => {
+  .then(async () => {
     console.log('connected to MongoDB')
-    return startServer(process.env.PORT || 4000)
+    activeResources = await startServer(PORT)
   })
-  .catch((error) => console.log('connection error:', error.message))
+  .catch((error) => {
+    console.error('connection error:', error.message)
+    process.exit(1)
+  })

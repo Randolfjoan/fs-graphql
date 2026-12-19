@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useApolloClient } from '@apollo/client/react'
 import { LOGIN } from '../queries'
+import { setStoredToken } from '../utils/storage'
 
 const Login = (props) => {
   const [username, setUsername] = useState('')
@@ -8,7 +9,7 @@ const Login = (props) => {
   const [error, setError] = useState(null)
   const client = useApolloClient()
 
-  const [login] = useMutation(LOGIN, {
+  const [login, { loading }] = useMutation(LOGIN, {
     onError: () => setError('login failed'),
   })
 
@@ -18,46 +19,77 @@ const Login = (props) => {
 
   const submit = async (event) => {
     event.preventDefault()
+    const trimmedUsername = username.trim()
+    if (!trimmedUsername || !password) {
+      setError('login failed: username and password are required')
+      return
+    }
+
+    setError(null)
     try {
-      const result = await login({ variables: { username, password } })
-      const token = result.data.login.value
-      localStorage.setItem('library-token', token)
+      const result = await login({
+        variables: { username: trimmedUsername, password },
+      })
+      const token = result.data?.login?.value
+      if (!token) {
+        setError('login failed')
+        return
+      }
+      setStoredToken(token)
       props.setToken(token)
       setUsername('')
       setPassword('')
       setError(null)
-      await client.resetStore()
       if (props.onLogin) props.onLogin()
-    } catch (e) {
-      // el error se muestra via onError
+      try {
+        await client.resetStore()
+      } catch {
+        await client.clearStore()
+      }
+    } catch {
+      setError((prev) => prev || 'login failed')
     }
   }
 
   return (
-    <div>
-      <h2>login</h2>
-      {error && <p>{error}</p>}
-      <form onSubmit={submit}>
-        <div>
+    <section aria-labelledby="login-heading">
+      <h2 id="login-heading">login</h2>
+      {error && (
+        <p className="alert-error" role="alert">
+          {error}
+        </p>
+      )}
+      <form className="form-stack" onSubmit={submit} noValidate>
+        <div className="form-field">
           <label htmlFor="login-username">username</label>
           <input
             id="login-username"
+            autoComplete="username"
             value={username}
-            onChange={({ target }) => setUsername(target.value)}
+            onChange={({ target }) => {
+              setUsername(target.value)
+              if (error) setError(null)
+            }}
           />
         </div>
-        <div>
+        <div className="form-field">
           <label htmlFor="login-password">password</label>
           <input
             id="login-password"
             type="password"
+            autoComplete="current-password"
             value={password}
-            onChange={({ target }) => setPassword(target.value)}
+            onChange={({ target }) => {
+              setPassword(target.value)
+              if (error) setError(null)
+            }}
           />
         </div>
-        <button type="submit">login</button>
+        <button type="submit" disabled={loading}>
+          login
+        </button>
       </form>
-    </div>
+    </section>
   )
 }
 

@@ -6,6 +6,7 @@ const bookSchema = new mongoose.Schema({
     required: true,
     unique: true,
     minlength: 5,
+    trim: true,
   },
   published: {
     type: Number,
@@ -13,8 +14,9 @@ const bookSchema = new mongoose.Schema({
   author: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Author',
+    index: true,
   },
-  genres: [{ type: String }],
+  genres: [{ type: String, trim: true, index: true }],
 })
 
 module.exports = mongoose.model('Book', bookSchema)
